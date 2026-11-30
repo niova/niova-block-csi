@@ -33,8 +33,6 @@ NODE_BINARY = niova-block-csi-node
 BUILD_DIR ?= /opt/niova
 BIN_DIR = $(BUILD_DIR)
 
-.PHONY: all build controller node clean help version
-
 # Default target
 all: build
 
@@ -69,11 +67,15 @@ clean:
 # Show help
 help:
 	@echo "Available targets:"
-	@echo "  build            - Build both binaries"
-	@echo "  controller       - Build controller binary"
-	@echo "  node             - Build node binary"
-	@echo "  version          - Show detected arch and version"
-	@echo "  clean            - Remove build artifacts"
+	@echo "  build              - Build both binaries"
+	@echo "  controller         - Build controller binary"
+	@echo "  node               - Build node binary"
+	@echo "  clean              - Remove build artifacts"
+	@echo "  version            - Show detected arch and version"
+
+# Run unit tests (no cluster needed)
+test-unit:
+	go test -v -count=1 ./pkg/...
 
 # Version information
 version:
