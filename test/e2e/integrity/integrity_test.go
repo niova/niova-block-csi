@@ -108,7 +108,7 @@ var _ = Describe("Data Integrity", func() {
 			By("Starting the niova-ublk")
 			Expect(f.StartUblkProcessOnPodNode(podName, volumeID)).To(Succeed())
 
-			By("waiting for the by-uuid symlink to reappear (daemon restarted)")
+			By("waiting for the by-id symlink to reappear (daemon restarted)")
 			Eventually(func() error {
 				_, err := f.CheckByUUIDSymlink(f.NodeName, volumeID)
 				return err

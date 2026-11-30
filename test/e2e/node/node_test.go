@@ -23,8 +23,8 @@ var f = framework.New()
 
 var _ = Describe("Node-Level", func() {
 
-	Describe("Device naming stability (udev by-uuid)", func() {
-		It("creates /dev/disk/by-uuid/<volumeID> symlink after staging", func() {
+	Describe("Device naming stability (udev by-id)", func() {
+		It("creates /dev/disk/by-id/niova-vdev-<volumeID> symlink after staging", func() {
 			pvcName := "node-byuuid"
 			podName := "node-byuuid-pod"
 
@@ -51,14 +51,14 @@ var _ = Describe("Node-Level", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			f.NodeName = pod.Spec.NodeName
-			By("verifying /dev/disk/by-uuid/<volumeID> exists on the node")
+			By("verifying /dev/disk/by-id/<volumeID> exists on the node")
 			target, err := f.CheckByUUIDSymlink(f.NodeName, volumeID)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(target).To(ContainSubstring("ublkb"),
-				"by-uuid symlink should resolve to an ublkb device")
+				"by-id symlink should resolve to an ublkb device")
 		})
 
-		It("by-uuid symlink resolves correctly after niova-ublk restart", func() {
+		It("by-id symlink resolves correctly after niova-ublk restart", func() {
 			pvcName := "node-byuuid-restart"
 			podName := "node-byuuid-restart-pod"
 
@@ -91,7 +91,7 @@ var _ = Describe("Node-Level", func() {
 			By("Starting the niova-ublk")
 			Expect(f.StartUblkProcessOnPodNode(podName, volumeID)).To(Succeed())
 
-			By("waiting for the by-uuid symlink to reappear")
+			By("waiting for the by-id symlink to reappear")
 			var target2 string
 			Eventually(func() error {
 				pod, err := f.KubeClient.CoreV1().Pods(f.Namespace).

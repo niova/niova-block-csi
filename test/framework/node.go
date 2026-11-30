@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// CheckByUUIDSymlink verifies /dev/disk/by-uuid/<volumeID> exists on the node
+// CheckByUUIDSymlink verifies /dev/disk/by-id/niova-vdev-<volumeID> exists on the node
 // by running a privileged pod. Returns the symlink target (e.g. ../../ublkb0).
 func (f *Framework) CheckByUUIDSymlink(nodeName, volumeID string) (string, error) {
 	podName := "check-uuid-" + volumeID[:8]
@@ -64,27 +64,27 @@ func (f *Framework) CheckByUUIDSymlink(nodeName, volumeID string) (string, error
 		// Force udev to process any pending ublk events in /dev
 		udevCmd := "udevadm trigger --action=change /dev/ublkb* 2>/dev/null; udevadm settle 2>/dev/null || true"
 		_, _ = f.ExecInPod(podName, "checker", []string{"sh", "-c", udevCmd})
-
+		vid := "niova-vdev-" + strings.ReplaceAll(volumeID, "-", "")
 		cmd := fmt.Sprintf(`
-		TARGET="/dev/disk/by-uuid/%s"
+		TARGET="/dev/disk/by-id/%s"
 		if [ -L "$TARGET" ] || [ -e "$TARGET" ]; then
 			readlink -f "$TARGET"
 			exit 0
 		fi
 		echo "Symlink $TARGET does not exist yet" >&2
 		exit 1
-		`, volumeID)
+		`, vid)
 
 		out, execErr := f.ExecInPod(podName, "checker", []string{"sh", "-c", cmd})
 		if execErr != nil {
-			lastErr = fmt.Errorf("symlink /dev/disk/by-uuid/%s not found: %v (out: %s)", volumeID, execErr, strings.TrimSpace(out))
+			lastErr = fmt.Errorf("symlink /dev/disk/by-id/%s not found: %v (out: %s)", vid, execErr, strings.TrimSpace(out))
 			time.Sleep(2 * time.Second)
 			continue
 		}
 
 		resolved := strings.TrimSpace(out)
 		if !strings.Contains(resolved, "ublkb") {
-			lastErr = fmt.Errorf("symlink /dev/disk/by-uuid/%s resolved to '%s', expected 'ublkb'", volumeID, resolved)
+			lastErr = fmt.Errorf("symlink /dev/disk/by-id/%s resolved to '%s', expected 'ublkb'", vid, resolved)
 			time.Sleep(2 * time.Second)
 			continue
 		}

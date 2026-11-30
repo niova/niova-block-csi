@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -46,7 +47,7 @@ var _ = Describe("Security", func() {
 
 			volumeID, err := f.PVCVolumeID(pvcName)
 			Expect(err).NotTo(HaveOccurred())
-			By("checking permissions of /dev/disk/by-uuid/<volumeID>")
+			By("checking permissions of /dev/disk/by-id/<volumeID>")
 			statPod := "sec-stat-pod"
 			privileged := true
 			statPodObj := &corev1.Pod{
@@ -83,8 +84,9 @@ var _ = Describe("Security", func() {
 
 			By("checking the device permissions")
 			time.Sleep(30 * time.Second)
+			vid = "niova-vdev-" + strings.ReplaceAll(volumeID, "-", "")
 			cmd := fmt.Sprintf(`
-			target=$(readlink -f /dev/disk/by-uuid/%s 2>/dev/null || true)
+			target=$(readlink -f /dev/disk/by-id/%s 2>/dev/null || true)
 			if [ -z "$target" ]; then
 				target=$(ls -1 /dev/ublkb* 2>/dev/null | tail -n 1)
 			fi
@@ -94,7 +96,7 @@ var _ = Describe("Security", func() {
 			else
 				echo "DEVICE_NOT_FOUND"
 			fi
-			`, volumeID)
+			`, vid)
 
 			out, err := f.ExecInPod(statPod, "checker", []string{"sh", "-c", cmd})
 			framework.Logf("permission check output:\n%s", out)
@@ -128,10 +130,10 @@ var _ = Describe("Security", func() {
 			vol1ID, err := f.PVCVolumeID(pvc1)
 			Expect(err).NotTo(HaveOccurred())
 			// pod2 only has /dev/test-block (its own device); it should not have
-			// access to /dev/disk/by-uuid/<vol1ID>.
+			// access to /dev/disk/by-id/<vol1ID>.
 			out, err := f.ExecInPod(pod2, "test",
 				[]string{"sh", "-c",
-					"ls /dev/disk/by-uuid/" + vol1ID + " 2>&1; echo exit:$?"})
+					"ls /dev/disk/by-id/niova-vdev-" + strings.ReplaceAll(vol1ID, "-", "") + " 2>&1; echo exit:$?"})
 			framework.Logf("isolation check output: %s", out)
 			// The device file may be visible in /dev but the pod should not have
 			// it as a VolumeDevice — writing to it must fail.
