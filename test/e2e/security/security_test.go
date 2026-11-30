@@ -84,7 +84,7 @@ var _ = Describe("Security", func() {
 
 			By("checking the device permissions")
 			time.Sleep(30 * time.Second)
-			vid = "niova-vdev-" + strings.ReplaceAll(volumeID, "-", "")
+			vid := "niova-vdev-" + strings.ReplaceAll(volumeID, "-", "")
 			cmd := fmt.Sprintf(`
 			target=$(readlink -f /dev/disk/by-id/%s 2>/dev/null || true)
 			if [ -z "$target" ]; then
