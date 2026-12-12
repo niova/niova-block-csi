@@ -111,141 +111,86 @@ func (f *Framework) ensureNamespace() {
 	Expect(err).NotTo(HaveOccurred(), "creating test namespace %s", f.Namespace)
 }
 
-// CleanupTestNamespace deletes PVCs -> PVs -> Pods -> Namespace in strict order with patch-retries if stuck for >5s.
+// CleanupTestNamespace deletes Pods -> PVCs -> VolumeAttachments -> PVs -> Namespace.
+// Each step waits for Kubernetes to finish the deletion and strips finalizers only from objects still left after a timeout.
 func (f *Framework) CleanupTestNamespace(nsName string) error {
 	ctx := context.Background()
-	patchPayload := []byte(`{"metadata":{"finalizers":null}}`)
 	grace := int64(0)
 
 	Logf("[CLEANUP] Starting strict ordered teardown for namespace: %s", nsName)
 
-	// -------------------------------------------------------------
-	// STEP 1: Patch, Delete & Verify PVCs
-	// -------------------------------------------------------------
-	pvcs, err := f.KubeClient.CoreV1().PersistentVolumeClaims(nsName).List(ctx, metav1.ListOptions{})
-	if err == nil {
-		for _, pvc := range pvcs.Items {
-			Logf("[CLEANUP] [PVC] Processing %s/%s", nsName, pvc.Name)
-
-			err := wait.PollImmediateWithContext(ctx, 1*time.Second, 30*time.Second, func(ctx context.Context) (bool, error) {
-				// Patch PVC finalizers
-				_, _ = f.KubeClient.CoreV1().PersistentVolumeClaims(nsName).Patch(
-					ctx, pvc.Name, types.MergePatchType, patchPayload, metav1.PatchOptions{})
-
-				// Delete PVC
-				_ = f.KubeClient.CoreV1().PersistentVolumeClaims(nsName).Delete(
-					ctx, pvc.Name, metav1.DeleteOptions{GracePeriodSeconds: &grace})
-
-				// Wait up to 5 seconds to verify if deleted
-				pvcStuck := true
-				_ = wait.PollImmediateWithContext(ctx, 500*time.Millisecond, 5*time.Second, func(ctx context.Context) (bool, error) {
-					_, getErr := f.KubeClient.CoreV1().PersistentVolumeClaims(nsName).Get(ctx, pvc.Name, metav1.GetOptions{})
-					if apierrors.IsNotFound(getErr) {
-						pvcStuck = false
-						return true, nil
-					}
-					return false, nil
-				})
-
-				if !pvcStuck {
-					Logf("[CLEANUP] [PVC] Successfully deleted %s/%s", nsName, pvc.Name)
-					return true, nil
-				}
-
-				Logf("[CLEANUP] [PVC] %s/%s stuck >5s, retrying patch & delete...", nsName, pvc.Name)
-				return false, nil
-			})
-			if err != nil {
-				Logf("[CLEANUP] [PVC] Warning: Failed to clear PVC %s: %v", pvc.Name, err)
-			}
-		}
-	}
-
-	// -------------------------------------------------------------
-	// STEP 2: Patch, Delete & Verify PVs (Executed after PVCs are gone)
-	// -------------------------------------------------------------
-	pvs, err := f.KubeClient.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{})
-	if err == nil {
+	var pvNames []string
+	pvSet := map[string]bool{}
+	if pvs, err := f.KubeClient.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{}); err == nil {
 		for _, pv := range pvs.Items {
 			if pv.Spec.ClaimRef != nil && pv.Spec.ClaimRef.Namespace == nsName {
-				Logf("[CLEANUP] [PV] Processing %s", pv.Name)
-
-				err := wait.PollImmediateWithContext(ctx, 1*time.Second, 30*time.Second, func(ctx context.Context) (bool, error) {
-					// Patch PV finalizers
-					_, _ = f.KubeClient.CoreV1().PersistentVolumes().Patch(
-						ctx, pv.Name, types.MergePatchType, patchPayload, metav1.PatchOptions{})
-
-					// Delete PV
-					_ = f.KubeClient.CoreV1().PersistentVolumes().Delete(
-						ctx, pv.Name, metav1.DeleteOptions{GracePeriodSeconds: &grace})
-
-					// Wait up to 5 seconds to verify if deleted
-					pvStuck := true
-					_ = wait.PollImmediateWithContext(ctx, 500*time.Millisecond, 5*time.Second, func(ctx context.Context) (bool, error) {
-						_, getErr := f.KubeClient.CoreV1().PersistentVolumes().Get(ctx, pv.Name, metav1.GetOptions{})
-						if apierrors.IsNotFound(getErr) {
-							pvStuck = false
-							return true, nil
-						}
-						return false, nil
-					})
-
-					if !pvStuck {
-						Logf("[CLEANUP] [PV] Successfully deleted %s", pv.Name)
-						return true, nil
-					}
-
-					Logf("[CLEANUP] [PV] %s stuck >5s, retrying patch & delete...", pv.Name)
-					return false, nil
-				})
-				if err != nil {
-					Logf("[CLEANUP] [PV] Warning: Failed to clear PV %s: %v", pv.Name, err)
-				}
+				pvNames = append(pvNames, pv.Name)
+				pvSet[pv.Name] = true
 			}
 		}
 	}
 
-	// -------------------------------------------------------------
-	// STEP 3: Force Delete & Verify Pods (Executed after PVs/PVCs are clear)
-	// -------------------------------------------------------------
-	pods, err := f.KubeClient.CoreV1().Pods(nsName).List(ctx, metav1.ListOptions{})
-	if err == nil {
+	// kubelet unstages a volume only once no pod uses it.
+	var podNames []string
+	if pods, err := f.KubeClient.CoreV1().Pods(nsName).List(ctx, metav1.ListOptions{}); err == nil {
 		for _, pod := range pods.Items {
-			Logf("[CLEANUP] [POD] Processing force delete for %s/%s", nsName, pod.Name)
+			podNames = append(podNames, pod.Name)
+		}
+	}
+	pods := f.KubeClient.CoreV1().Pods(nsName)
+	removeAll(ctx, "POD", podNames, PodDeleteTimeout,
+		func(ctx context.Context, n string) error {
+			return pods.Delete(ctx, n, metav1.DeleteOptions{GracePeriodSeconds: &grace})
+		},
+		func(ctx context.Context, n string) error { _, err := pods.Get(ctx, n, metav1.GetOptions{}); return err },
+		nil)
 
-			err := wait.PollImmediateWithContext(ctx, 1*time.Second, 30*time.Second, func(ctx context.Context) (bool, error) {
-				// Force delete Pod
-				_ = f.KubeClient.CoreV1().Pods(nsName).Delete(
-					ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: &grace})
+	var pvcNames []string
+	if pvcList, err := f.KubeClient.CoreV1().PersistentVolumeClaims(nsName).List(ctx, metav1.ListOptions{}); err == nil {
+		for _, pvc := range pvcList.Items {
+			pvcNames = append(pvcNames, pvc.Name)
+		}
+	}
+	pvcs := f.KubeClient.CoreV1().PersistentVolumeClaims(nsName)
+	removeAll(ctx, "PVC", pvcNames, 1*time.Minute,
+		func(ctx context.Context, n string) error { return pvcs.Delete(ctx, n, metav1.DeleteOptions{}) },
+		func(ctx context.Context, n string) error { _, err := pvcs.Get(ctx, n, metav1.GetOptions{}); return err },
+		func(ctx context.Context, n string) error {
+			_, err := pvcs.Patch(ctx, n, types.MergePatchType, noFinalizers, metav1.PatchOptions{})
+			return err
+		})
 
-				// Wait up to 5 seconds to verify if deleted
-				podStuck := true
-				_ = wait.PollImmediateWithContext(ctx, 500*time.Millisecond, 5*time.Second, func(ctx context.Context) (bool, error) {
-					_, getErr := f.KubeClient.CoreV1().Pods(nsName).Get(ctx, pod.Name, metav1.GetOptions{})
-					if apierrors.IsNotFound(getErr) {
-						podStuck = false
-						return true, nil
-					}
-					return false, nil
-				})
-
-				if !podStuck {
-					Logf("[CLEANUP] [POD] Successfully deleted %s/%s", nsName, pod.Name)
-					return true, nil
-				}
-
-				Logf("[CLEANUP] [POD] %s/%s stuck >5s, retrying force delete...", nsName, pod.Name)
-				return false, nil
-			})
-			if err != nil {
-				Logf("[CLEANUP] [POD] Warning: Failed to clear Pod %s: %v", pod.Name, err)
+	// csi-attacher cannot detach once the PV is gone, so the VolumeAttachment would stay forever.
+	var vaNames []string
+	if vaList, err := f.KubeClient.StorageV1().VolumeAttachments().List(ctx, metav1.ListOptions{}); err == nil {
+		for _, va := range vaList.Items {
+			if pv := va.Spec.Source.PersistentVolumeName; pv != nil && pvSet[*pv] {
+				vaNames = append(vaNames, va.Name)
 			}
 		}
 	}
+	vas := f.KubeClient.StorageV1().VolumeAttachments()
+	removeAll(ctx, "VA", vaNames, 2*time.Minute,
+		func(ctx context.Context, n string) error { return vas.Delete(ctx, n, metav1.DeleteOptions{}) },
+		func(ctx context.Context, n string) error { _, err := vas.Get(ctx, n, metav1.GetOptions{}); return err },
+		func(ctx context.Context, n string) error {
+			_, err := vas.Patch(ctx, n, types.MergePatchType, noFinalizers, metav1.PatchOptions{})
+			return err
+		})
 
-	// -------------------------------------------------------------
-	// STEP 4: Delete Namespace (Only after PVC, PV, and Pods are confirmed empty)
-	// -------------------------------------------------------------
+	// The provisioner calls DeleteVolume for a released PV; stripping its finalizer first leaks the niova volume.
+	pvClient := f.KubeClient.CoreV1().PersistentVolumes()
+	removeAll(ctx, "PV", pvNames, 2*time.Minute,
+		func(ctx context.Context, n string) error { return pvClient.Delete(ctx, n, metav1.DeleteOptions{}) },
+		func(ctx context.Context, n string) error {
+			_, err := pvClient.Get(ctx, n, metav1.GetOptions{})
+			return err
+		},
+		func(ctx context.Context, n string) error {
+			_, err := pvClient.Patch(ctx, n, types.MergePatchType, noFinalizers, metav1.PatchOptions{})
+			return err
+		})
+
 	Logf("[CLEANUP] [NS] Deleting namespace %s", nsName)
 	_ = f.KubeClient.CoreV1().Namespaces().Delete(ctx, nsName, metav1.DeleteOptions{GracePeriodSeconds: &grace})
 
@@ -264,6 +209,52 @@ func (f *Framework) CleanupTestNamespace(nsName string) error {
 		}
 		return false, nil
 	})
+}
+
+var noFinalizers = []byte(`{"metadata":{"finalizers":null}}`)
+
+// removeAll deletes every named object and waits up to timeout for them to go.
+// strip, if set, removes the finalizers of an object still left after timeout.
+func removeAll(ctx context.Context, kind string, names []string, timeout time.Duration,
+	del, get, strip func(context.Context, string) error) {
+	if len(names) == 0 {
+		return
+	}
+	for _, n := range names {
+		Logf("[CLEANUP] [%s] Processing %s", kind, n)
+		if err := del(ctx, n); err != nil && !apierrors.IsNotFound(err) {
+			Logf("[CLEANUP] [%s] Warning: deleting %s: %v", kind, n, err)
+		}
+	}
+
+	left := func(ctx context.Context) []string {
+		var l []string
+		for _, n := range names {
+			if !apierrors.IsNotFound(get(ctx, n)) {
+				l = append(l, n)
+			}
+		}
+		return l
+	}
+	gone := func(ctx context.Context) (bool, error) { return len(left(ctx)) == 0, nil }
+
+	if wait.PollImmediateWithContext(ctx, PollInterval, timeout, gone) == nil {
+		Logf("[CLEANUP] [%s] Successfully deleted %d", kind, len(names))
+		return
+	}
+	stuck := left(ctx)
+	if strip == nil {
+		Logf("[CLEANUP] [%s] Warning: still present after %v: %v", kind, timeout, stuck)
+		return
+	}
+	Logf("[CLEANUP] [%s] Still present after %v, removing finalizers: %v", kind, timeout, stuck)
+	for _, n := range stuck {
+		_ = strip(ctx, n)
+		_ = del(ctx, n)
+	}
+	if wait.PollImmediateWithContext(ctx, PollInterval, 30*time.Second, gone) != nil {
+		Logf("[CLEANUP] [%s] Warning: still present after removing finalizers: %v", kind, left(ctx))
+	}
 }
 
 // Logf emits a GinkgoWriter log line prefixed with a timestamp.
