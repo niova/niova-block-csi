@@ -87,7 +87,9 @@ var _ = Describe("Node-Level", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("killing niova-ublk to simulate a daemon crash")
-			Expect(f.KillUblkProcess(f.NodeName, volumeID)).To(Succeed())
+			Eventually(func() error {
+			        return f.KillUblkProcess(f.NodeName, volumeID)
+			}, 30*time.Second, 2*time.Second).Should(Succeed())
 
 			By("Starting the niova-ublk")
 			Expect(f.StartUblkProcessOnPodNode(podName, volumeID)).To(Succeed())
