@@ -283,7 +283,7 @@ func (mm *MountManager) validateFilesystemCompatibility(devicePath, requestedFsT
 // isSupportedFilesystem checks if the filesystem type is supported
 func (mm *MountManager) isSupportedFilesystem(fsType string) bool {
 	switch fsType {
-	case FilesystemTypeExt4, FilesystemTypeExt3, FilesystemTypeXFS:
+	case FilesystemTypeExt4, FilesystemTypeExt3, FilesystemTypeXFS, FileSystemTypeBtrfs:
 		return true
 	default:
 		return false
