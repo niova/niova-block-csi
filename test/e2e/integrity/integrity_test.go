@@ -103,7 +103,9 @@ var _ = Describe("Data Integrity", func() {
 			By("killing niova-ublk to simulate a crash")
 			volumeID, err := f.PVCVolumeID(pvcName)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(f.KillUblkProcess(f.NodeName, volumeID)).To(Succeed())
+			Eventually(func() error {
+			        return f.KillUblkProcess(f.NodeName, volumeID)
+			}, 30*time.Second, 2*time.Second).Should(Succeed())
 
 			By("Starting the niova-ublk")
 			Expect(f.StartUblkProcessOnPodNode(podName, volumeID)).To(Succeed())

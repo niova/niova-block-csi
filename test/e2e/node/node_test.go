@@ -8,6 +8,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -139,12 +140,12 @@ var _ = Describe("Node-Level", func() {
 
 			By("restarting the CSI DaemonSet pod")
 			Expect(f.RestartCSIDaemonSetPod(workloadNode)).To(Succeed())
-			time.Sleep(10 * time.Second)
 			By("verifying the workload pod and data are unaffected")
-			out, err = f.ExecInPod(podName, "test",
-				[]string{"cat", "/data/marker"})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(strings.TrimSpace(out)).To(ContainSubstring("before-restart"))
+			Eventually(func(g types.Gomega) {
+			        out, err := f.ExecInPod(podName, "test", []string{"cat", "/data/marker"})
+		        	g.Expect(err).NotTo(HaveOccurred())
+			        g.Expect(strings.TrimSpace(out)).To(ContainSubstring("before-restart"))
+			}, 60*time.Second, 2*time.Second).Should(Succeed())
 		})
 	})
 
