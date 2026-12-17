@@ -232,20 +232,25 @@ func (f *Framework) KillUblkProcess(nodeName, volumeID string) error {
 	for p in /proc/[0-9]*; do
 		pid=${p#/proc/}
 		cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null) || continue
+		[ -n "$cmd" ] || continue
     		case "$cmd" in
         		niova-ublk\ *|*/niova-ublk\ *) ;;
         		*) continue ;;
     		esac
-    		case "$cmd" in
-        		*" -v %s "*) echo "$pid"; exit 0 ;;
+		padded=" $cmd "
+    		case "$padded" in
+        		*" -v %s "*|*" -v%s "*|*" --volume %s "*|*" --volume=%s "*) echo "$pid"; exit 0 ;;
     		esac
 	done
 	echo "No matching niova-ublk process found" >&2
 	for p in /proc/[0-9]*; do
-	    tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -F niova-ublk | sed "s|^|${p#/proc/}: |" >&2
+	    cmd=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null) || continue
+	    case " $cmd " in
+	    	*niova-ublk*) printf "%s: %s\n" "${p#/proc/}" "$cmd" >&2 ;;
+	    esac
 	done	
 	exit 1
-	`, volumeID)
+	`, volumeID, volumeID, volumeID, volumeID, volumeID, volumeID)
 
 	out, err = f.ExecInPod(
 		podName,
