@@ -31,9 +31,6 @@ const (
 	EntityID      = "entityID"
 	PfsID         = "pfsId"
 	UblkRecovery  = "ublkrecovery"
-	Redundancy    = "redundancy"
-	DataBlocks    = "dataBlocks"
-	ParityBlocks  = "parityBlocks"
 	MAX_RETRY     = 2
 )
 

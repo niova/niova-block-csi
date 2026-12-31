@@ -50,26 +50,19 @@ func startUblkUnit(volumeID, binary string, args []string, env []string, dir str
 	props := []dbus.Property{
 		dbus.PropDescription(fmt.Sprintf("niova-ublk daemon for volume %s", volumeID)),
 		dbus.PropType("simple"),
-		// systemd reads this flag as "ignore failure", so true would hide a
-		// crash and Restart= would never act.
+		// systemd reads this flag as "ignore failure": true would hide a crash.
 		dbus.PropExecStart(execArgs, false),
 		dbus.PropSlice(ublkSystemdSlice),
 		{Name: "Environment", Value: godbus.MakeVariant(env)},
 		{Name: "WorkingDirectory", Value: godbus.MakeVariant(dir)},
-		// Bring a crashed daemon back on its own: with niova-ublk run
-		// with -r (UBLK_F_USER_RECOVERY), the kernel keeps the ublk
-		// device quiesced-and-waiting across a daemon death instead of
-		// tearing it down, so a respawn is what actually lets the
-		// volume recover instead of hanging forever. Without a start limit:
-		// the control plane refuses to mount a volume again for its
-		// cooldown (30 s by default), and I/O hangs once systemd gives up.
-		{Name: "Restart", Value: godbus.MakeVariant("on-failure")},
-		{Name: "RestartUSec", Value: godbus.MakeVariant(uint64(5 * time.Second / time.Microsecond))},
-		{Name: "StartLimitIntervalUSec", Value: godbus.MakeVariant(uint64(0))},
-		// Equivalent to `systemd-run --collect`: automatically unload this
-		// transient unit once it goes inactive or failed, so a unit that
-		// exhausts StartLimitBurst doesn't get stuck in `failed` state and
-		// block future StartTransientUnitContext calls for this volumeID.
+		// Do not restart a crashed daemon. A new niova-ublk mounts the
+		// volume again, and the control plane grants that even if the
+		// volume has moved to another node, which then loses it. With -r
+		// the device and its I/O wait until a daemon takes over.
+		{Name: "Restart", Value: godbus.MakeVariant("no")},
+		// Equivalent to `systemd-run --collect`: unload this transient unit
+		// once it goes inactive or failed, so that a crashed daemon does not
+		// block a later start for this volumeID.
 		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
 	}
 

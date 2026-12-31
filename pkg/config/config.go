@@ -159,18 +159,17 @@ func (cm *ConfigManager) RetryAuth(fn func() error) error {
 	return fmt.Errorf("operation failed after %d retries", types.MAX_RETRY)
 }
 
-func (cm *ConfigManager) AllocVdev(name string, requiredSize int64, layout Layout, filter, entityID, pfsId string) (string, error) {
+func (cm *ConfigManager) AllocVdev(name string, requiredSize int64, filter, entityID, pfsId string) (string, error) {
 	cm.Mutex.RLock()
 	defer cm.Mutex.RUnlock()
 	klog.Infof("Allocate vdev with failure domain: %s", entityID)
+	// TODO: NumReplica should be passed from PVC file.
 	Vdev := &ctlplfl.VdevReq{
 		Vdev: &ctlplfl.VdevConfig{
-			Name:         name,
-			Size:         requiredSize,
-			Redundancy:   layout.Redundancy,
-			DataBlkCnt:   layout.DataBlocks,
-			ParityBlkCnt: layout.ParityBlocks,
-			PFSID:        pfsId,
+			Name:       name,
+			Size:       requiredSize,
+			DataBlkCnt: 1,
+			PFSID:      pfsId,
 		},
 		Filter: ctlplfl.Filter{
 			ID:   entityID,

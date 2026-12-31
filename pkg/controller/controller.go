@@ -81,12 +81,6 @@ func (cs *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 	}
 
 	volumeName := req.GetName()
-	p := req.GetParameters()
-	layout, err := config.ParseLayout(p)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
-	recovery := p[types.UblkRecovery]
 
 	// Idempotency: a vdev with this name may already exist from a
 	// previous, possibly retried, CreateVolume call. Return it as-is
@@ -104,19 +98,21 @@ func (cs *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 				VolumeId:      existing.ID,
 				CapacityBytes: existing.Size,
 				VolumeContext: map[string]string{
-					types.UblkRecovery: recovery,
+					types.UblkRecovery: req.GetParameters()[types.UblkRecovery],
 				},
 			},
 		}, nil
 	}
 
+	p := req.GetParameters()
 	fd := p[types.FailureDomain]
 	entityId := p[types.EntityID]
 	pfsId := p[types.PfsID]
+	recovery := p[types.UblkRecovery]
 	klog.Infof("failuredomain provided is %s  and entityId provided is %s and  pfsId provided is %s", fd, entityId, pfsId)
 
 	// Allocate Vdev of required size
-	volumeID, err := cs.config.AllocVdev(volumeName, volumeSize, layout, fd, entityId, pfsId)
+	volumeID, err := cs.config.AllocVdev(volumeName, volumeSize, fd, entityId, pfsId)
 	if err != nil {
 		klog.Errorf("Failed to Allocate Vdev with error : %v", err)
 		return nil, status.Error(codes.ResourceExhausted, err.Error())
