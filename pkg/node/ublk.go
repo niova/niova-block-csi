@@ -24,6 +24,7 @@ var (
 
 type UblkManager struct {
 	ublkBinary string
+	ublkCLI    string
 	ClientID   string
 	ldLib      string
 }
@@ -31,6 +32,7 @@ type UblkManager struct {
 func NewUblkManager(clientid string) *UblkManager {
 	return &UblkManager{
 		ublkBinary: "niova-ublk", // Assuming niova-ublk is in PATH
+		ublkCLI:    "ublk",
 		ClientID:   clientid,
 		ldLib:      ldLibraryPath,
 	}
@@ -39,6 +41,7 @@ func NewUblkManager(clientid string) *UblkManager {
 func (um *UblkManager) getBinaryPath() {
 	if path := os.Getenv("NIOVA_BIN_PATH"); path != "" {
 		um.ublkBinary = fmt.Sprintf("%s/bin/niova-ublk", path)
+		um.ublkCLI = fmt.Sprintf("%s/sbin/ublk", path)
 		um.ldLib = fmt.Sprintf("%s/lib", path)
 	}
 }
@@ -68,18 +71,7 @@ func (um *UblkManager) CreateUblkDevice(volumeID, volumesize string, recovery, r
 	if readOnly {
 		args = append(args, "-R")
 	}
-	env := []string{
-		fmt.Sprintf("LD_LIBRARY_PATH=%s", um.ldLib),
-		fmt.Sprintf("NIOVA_GOSSIP_PATH=%s", os.Getenv(types.NiovaGossipPath)),
-		fmt.Sprintf("NIOVA_GOSSIP_KEY=%s", os.Getenv(types.NiovaGossipKey)),
-		fmt.Sprintf("NIOVA_BLOCK_CP_AUTH_USERNAME=%s", os.Getenv(types.NiovaUserName)),
-		fmt.Sprintf("NIOVA_BLOCK_CP_AUTH_SECRET=%s", os.Getenv(types.NiovaUserSecret)),
-		fmt.Sprintf("NIOVA_BLOCK_UBLK_UNIFIED=%s", os.Getenv(types.NiovaUblkUnified)),
-		fmt.Sprintf("NIOVA_BLOCK_CP_AUTH_CLUSTER_UUID=%s", os.Getenv(types.NiovaTenantUuid)),
-		fmt.Sprintf("NIOVA_BLOCK_MDSVC_GET_CHUNKS_LIMIT=%s", os.Getenv(types.NiovaMdsvcChunkLimit)),
-	}
-
-	klog.Infof("ENV variables %s: %s and %s: %s, %s: %s and %s: %s, %s: %s, %s: %s ", types.NiovaGossipPath, os.Getenv(types.NiovaGossipPath), types.NiovaGossipKey, os.Getenv(types.NiovaGossipKey), types.NiovaUserName, os.Getenv(types.NiovaUserName), types.NiovaUserSecret, os.Getenv(types.NiovaUserSecret), types.NiovaUblkUnified, os.Getenv(types.NiovaUblkUnified), types.NiovaMdsvcChunkLimit, os.Getenv(types.NiovaMdsvcChunkLimit))
+	env := um.environment()
 
 	pid, err := startUblkUnit(volumeID, um.ublkBinary, args, env, workingDir)
 	if err != nil {
@@ -98,10 +90,31 @@ func (um *UblkManager) CreateUblkDevice(volumeID, volumesize string, recovery, r
 	return ublkDevicePath, pid, nil
 }
 
+// environment returns niova-ublk's settings. Its gossip lookup needs the serf
+// CLI on the host and takes precedence, so it is left out when the control
+// plane's address is known.
+func (um *UblkManager) environment() []string {
+	env := []string{
+		fmt.Sprintf("LD_LIBRARY_PATH=%s", um.ldLib),
+		fmt.Sprintf("NIOVA_BLOCK_CP_AUTH_USERNAME=%s", os.Getenv(types.NiovaUserName)),
+		fmt.Sprintf("NIOVA_BLOCK_CP_AUTH_SECRET=%s", os.Getenv(types.NiovaUserSecret)),
+		fmt.Sprintf("NIOVA_BLOCK_UBLK_UNIFIED=%s", os.Getenv(types.NiovaUblkUnified)),
+		fmt.Sprintf("NIOVA_BLOCK_CP_AUTH_CLUSTER_UUID=%s", os.Getenv(types.NiovaTenantUuid)),
+		fmt.Sprintf("NIOVA_BLOCK_MDSVC_GET_CHUNKS_LIMIT=%s", os.Getenv(types.NiovaMdsvcChunkLimit)),
+	}
+	if addr := os.Getenv(types.NiovaCPProxyAddr); addr != "" {
+		return append(env, fmt.Sprintf("NIOVA_CP_PROXY_ADDR=%s", addr))
+	}
+	return append(env,
+		fmt.Sprintf("NIOVA_GOSSIP_PATH=%s", os.Getenv(types.NiovaGossipPath)),
+		fmt.Sprintf("NIOVA_GOSSIP_KEY=%s", os.Getenv(types.NiovaGossipKey)))
+}
+
 // DeleteUblkDevice stops the host-side systemd unit for volumeID, if still
 // running, and detaches the device from the ublk kernel driver.
 func (um *UblkManager) DeleteUblkDevice(volumeID, ublkDevicePath string) error {
 	klog.Infof("Deleting ublk device %s for volume %s", ublkDevicePath, volumeID)
+	um.getBinaryPath()
 
 	// Resolve the by-uuid symlink to its ublkbN id before touching the
 	// unit: once niova-ublk exits (next step), a udev "remove" event can
@@ -128,7 +141,7 @@ func (um *UblkManager) DeleteUblkDevice(volumeID, ublkDevicePath string) error {
 		// container: the ublk CLI's runtime (libublksrv/liburing) isn't
 		// reliably available/resolvable inside the node-plugin image,
 		// while the host environment niova-ublk itself runs in is.
-		if err := runHostCommand(volumeID, "ublk", []string{"del", "-n", id}); err != nil {
+		if err := runHostCommand(volumeID, um.ublkCLI, []string{"del", "-n", id}, []string{"LD_LIBRARY_PATH=" + um.ldLib}); err != nil {
 			return fmt.Errorf("failed to delete ublk %s: %v", ublkDevicePath, err)
 		}
 	}

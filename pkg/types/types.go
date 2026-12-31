@@ -22,6 +22,7 @@ const (
 	NiovaUserSecret      = "NIOVA_BLOCK_CP_AUTH_SECRET"
 	NiovaGossipKey       = "NIOVA_GOSSIP_KEY"
 	NiovaGossipPath      = "NIOVA_GOSSIP_PATH"
+	NiovaCPProxyAddr     = "NIOVA_CP_PROXY_ADDR"
 	NiovaUblkUnified     = "NIOVA_BLOCK_UBLK_UNIFIED"
 	NiovaMdsvcChunkLimit = "NIOVA_BLOCK_MDSVC_GET_CHUNKS_LIMIT"
 	NiovaTenantUuid      = "NIOVA_TENANT_UUID"

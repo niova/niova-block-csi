@@ -50,24 +50,19 @@ func startUblkUnit(volumeID, binary string, args []string, env []string, dir str
 	props := []dbus.Property{
 		dbus.PropDescription(fmt.Sprintf("niova-ublk daemon for volume %s", volumeID)),
 		dbus.PropType("simple"),
-		dbus.PropExecStart(execArgs, true),
+		// systemd reads this flag as "ignore failure": true would hide a crash.
+		dbus.PropExecStart(execArgs, false),
 		dbus.PropSlice(ublkSystemdSlice),
 		{Name: "Environment", Value: godbus.MakeVariant(env)},
 		{Name: "WorkingDirectory", Value: godbus.MakeVariant(dir)},
-		// Bring a crashed daemon back on its own: with niova-ublk run
-		// with -r (UBLK_F_USER_RECOVERY), the kernel keeps the ublk
-		// device quiesced-and-waiting across a daemon death instead of
-		// tearing it down, so a respawn is what actually lets the
-		// volume recover instead of hanging forever. Rate-limited so a
-		// persistently-crashing daemon doesn't loop forever.
-		{Name: "Restart", Value: godbus.MakeVariant("on-failure")},
-		{Name: "RestartUSec", Value: godbus.MakeVariant(uint64(2 * time.Second / time.Microsecond))},
-		{Name: "StartLimitIntervalUSec", Value: godbus.MakeVariant(uint64(5 * time.Minute / time.Microsecond))},
-		{Name: "StartLimitBurst", Value: godbus.MakeVariant(uint32(5))},
-		// Equivalent to `systemd-run --collect`: automatically unload this
-		// transient unit once it goes inactive or failed, so a unit that
-		// exhausts StartLimitBurst doesn't get stuck in `failed` state and
-		// block future StartTransientUnitContext calls for this volumeID.
+		// Do not restart a crashed daemon. A new niova-ublk mounts the
+		// volume again, and the control plane grants that even if the
+		// volume has moved to another node, which then loses it. With -r
+		// the device and its I/O wait until a daemon takes over.
+		{Name: "Restart", Value: godbus.MakeVariant("no")},
+		// Equivalent to `systemd-run --collect`: unload this transient unit
+		// once it goes inactive or failed, so that a crashed daemon does not
+		// block a later start for this volumeID.
 		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
 	}
 
@@ -106,7 +101,7 @@ func startUblkUnit(volumeID, binary string, args []string, env []string, dir str
 // resolve there), while the host environment niova-ublk already runs in
 // does. unitSuffix must be unique per logical caller (e.g. volumeID) so
 // concurrent/repeated calls don't collide on the same transient unit name.
-func runHostCommand(unitSuffix, binary string, args []string) error {
+func runHostCommand(unitSuffix, binary string, args []string, env []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -122,7 +117,8 @@ func runHostCommand(unitSuffix, binary string, args []string) error {
 	props := []dbus.Property{
 		dbus.PropDescription(fmt.Sprintf("%s %v", binary, args)),
 		dbus.PropType("oneshot"),
-		dbus.PropExecStart(execArgs, true),
+		dbus.PropExecStart(execArgs, false),
+		{Name: "Environment", Value: godbus.MakeVariant(env)},
 		// Equivalent to `systemd-run --collect`.
 		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
 	}

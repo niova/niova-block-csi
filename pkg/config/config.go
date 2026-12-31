@@ -96,12 +96,11 @@ func (cm *ConfigManager) InitNiovaClient(c *cpClient.CliCFuncs, u *userClient.Cl
 
 func (cm *ConfigManager) UserLogin() error {
 	klog.Infof("Loging in the user with env-var %s  value %s is applied from environment", types.NiovaUserName, os.Getenv(types.NiovaUserName))
-	klog.Infof("Loging in the user with env-var %s value %s is applied from environment", types.NiovaUserSecret, os.Getenv(types.NiovaUserSecret))
 	klog.Infof("Loging in the user with env-var %s value %s is applied from environment", types.NiovaMdsvcChunkLimit, os.Getenv(types.NiovaMdsvcChunkLimit))
 	klog.Infof("Logging in the use wih env-var %s value %s is  applied from enviornment", types.NiovaTenantUuid, os.Getenv(types.NiovaTenantUuid))
 	token, err := cm.Controller.UserClient.LoginWithTenant(os.Getenv(types.NiovaUserName), os.Getenv(types.NiovaUserSecret), os.Getenv(types.NiovaTenantUuid))
 	if err != nil {
-		klog.Errorf("Failed to Login admin user", err)
+		klog.Errorf("Failed to Login admin user: %v", err)
 		return err
 	}
 	cm.Controller.Usertoken = token.AccessToken
@@ -223,7 +222,7 @@ func (cm *ConfigManager) RemoveVolume(volumeID string) (string, error) {
 	Req := &ctlplfl.DeleteVdevReq{
 		ID: volumeID,
 	}
-	klog.Infof("Delete Vdev ID:", volumeID)
+	klog.Infof("Delete Vdev ID: %s", volumeID)
 	// check if token expired
 	var resp *ctlplfl.ResponseXML
 	err := cm.RetryAuth(func() error {
