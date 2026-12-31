@@ -81,6 +81,12 @@ func (cs *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 	}
 
 	volumeName := req.GetName()
+	p := req.GetParameters()
+	layout, err := config.ParseLayout(p)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	recovery := p[types.UblkRecovery]
 
 	// Idempotency: a vdev with this name may already exist from a
 	// previous, possibly retried, CreateVolume call. Return it as-is
@@ -97,25 +103,26 @@ func (cs *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVol
 			Volume: &csi.Volume{
 				VolumeId:      existing.ID,
 				CapacityBytes: existing.Size,
+				VolumeContext: map[string]string{
+					types.UblkRecovery: recovery,
+				},
 			},
 		}, nil
 	}
 
-	p := req.GetParameters()
 	fd := p[types.FailureDomain]
 	entityId := p[types.EntityID]
 	pfsId := p[types.PfsID]
-	recovery := p[types.UblkRecovery]
 	klog.Infof("failuredomain provided is %s  and entityId provided is %s and  pfsId provided is %s", fd, entityId, pfsId)
 
 	// Allocate Vdev of required size
-	volumeID, err := cs.config.AllocVdev(volumeName, volumeSize, fd, entityId, pfsId)
+	volumeID, err := cs.config.AllocVdev(volumeName, volumeSize, layout, fd, entityId, pfsId)
 	if err != nil {
 		klog.Errorf("Failed to Allocate Vdev with error : %v", err)
 		return nil, status.Error(codes.ResourceExhausted, err.Error())
 	}
 
-	klog.Infof("Created volume %s of size %d bytes on NISD %s", volumeID, volumeSize)
+	klog.Infof("Created volume %s of size %d bytes", volumeID, volumeSize)
 
 	return &csi.CreateVolumeResponse{
 		Volume: &csi.Volume{
@@ -153,7 +160,7 @@ func (cs *ControllerServer) DeleteVolume(ctx context.Context, req *csi.DeleteVol
 		return nil, status.Error(codes.Internal, fmt.Sprintf("Failed to delete volume: %v", err))
 	}
 
-	klog.Infof("Deleted the volume %s with size", vid, Vol.Size)
+	klog.Infof("Deleted the volume %s with size %d", vid, Vol.Size)
 
 	return &csi.DeleteVolumeResponse{}, nil
 }
@@ -220,7 +227,7 @@ func (cs *ControllerServer) ControllerUnpublishVolume(ctx context.Context, req *
 	}
 	cs.config.Mutex.Unlock()
 
-	klog.Infof("Unpublished volume %s with size", volumeID, Vol.Size)
+	klog.Infof("Unpublished volume %s with size %d", volumeID, Vol.Size)
 
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
 }

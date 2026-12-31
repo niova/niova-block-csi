@@ -96,12 +96,11 @@ func (cm *ConfigManager) InitNiovaClient(c *cpClient.CliCFuncs, u *userClient.Cl
 
 func (cm *ConfigManager) UserLogin() error {
 	klog.Infof("Loging in the user with env-var %s  value %s is applied from environment", types.NiovaUserName, os.Getenv(types.NiovaUserName))
-	klog.Infof("Loging in the user with env-var %s value %s is applied from environment", types.NiovaUserSecret, os.Getenv(types.NiovaUserSecret))
 	klog.Infof("Loging in the user with env-var %s value %s is applied from environment", types.NiovaMdsvcChunkLimit, os.Getenv(types.NiovaMdsvcChunkLimit))
 	klog.Infof("Logging in the use wih env-var %s value %s is  applied from enviornment", types.NiovaTenantUuid, os.Getenv(types.NiovaTenantUuid))
 	token, err := cm.Controller.UserClient.LoginWithTenant(os.Getenv(types.NiovaUserName), os.Getenv(types.NiovaUserSecret), os.Getenv(types.NiovaTenantUuid))
 	if err != nil {
-		klog.Errorf("Failed to Login admin user", err)
+		klog.Errorf("Failed to Login admin user: %v", err)
 		return err
 	}
 	cm.Controller.Usertoken = token.AccessToken
@@ -160,24 +159,25 @@ func (cm *ConfigManager) RetryAuth(fn func() error) error {
 	return fmt.Errorf("operation failed after %d retries", types.MAX_RETRY)
 }
 
-func (cm *ConfigManager) AllocVdev(name string, requiredSize int64, filter, entityID, pfsId string) (string, error) {
+func (cm *ConfigManager) AllocVdev(name string, requiredSize int64, layout Layout, filter, entityID, pfsId string) (string, error) {
 	cm.Mutex.RLock()
 	defer cm.Mutex.RUnlock()
 	klog.Infof("Allocate vdev with failure domain: %s", entityID)
-	// TODO: NumReplica should be passed from PVC file.
 	Vdev := &ctlplfl.VdevReq{
 		Vdev: &ctlplfl.VdevConfig{
-			Name:       name,
-			Size:       requiredSize,
-			DataBlkCnt: 1,
-			PFSID:      pfsId,
+			Name:         name,
+			Size:         requiredSize,
+			Redundancy:   layout.Redundancy,
+			DataBlkCnt:   layout.DataBlocks,
+			ParityBlkCnt: layout.ParityBlocks,
+			PFSID:        pfsId,
 		},
 		Filter: ctlplfl.Filter{
 			ID:   entityID,
 			Type: parseFDType(filter),
 		},
 	}
-	klog.Infof("Create vdev of size", Vdev.Vdev.Size)
+	klog.Infof("Create vdev of size %d", Vdev.Vdev.Size)
 	var resp *ctlplfl.ResponseXML
 	err := cm.RetryAuth(func() error {
 		var err error
@@ -196,7 +196,7 @@ func (cm *ConfigManager) RemoveVolume(volumeID string) (string, error) {
 	Req := &ctlplfl.DeleteVdevReq{
 		ID: volumeID,
 	}
-	klog.Infof("Delete Vdev ID:", volumeID)
+	klog.Infof("Delete Vdev ID: %s", volumeID)
 	// check if token expired
 	var resp *ctlplfl.ResponseXML
 	err := cm.RetryAuth(func() error {

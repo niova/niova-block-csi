@@ -4,6 +4,8 @@ FROM ubuntu:24.04
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y \
     util-linux \
+    xfsprogs \
+    btrfs-progs \
     libblkid1 \
     build-essential \
     autoconf \
